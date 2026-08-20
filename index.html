@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -449,21 +449,6 @@
     .upload-strip-status.err  { color: var(--error); }
     .upload-strip-status.info { color: var(--accent); }
 
-    /* ── Edit-lock banner ── */
-    #edit-lock-banner {
-      display: none;
-      position: sticky; top: 0; z-index: 100;
-      background: #1a0a00;
-      border-bottom: 2px solid rgba(251,191,36,.5);
-      padding: 10px 24px;
-      align-items: center; gap: 12px;
-    }
-    #edit-lock-banner.visible { display: flex; }
-    .elb-icon { font-size: 18px; flex-shrink: 0; }
-    .elb-text { flex: 1; font-size: 12px; color: var(--warn); line-height: 1.4; }
-    .elb-text strong { font-weight: 700; }
-    .elb-sub { font-size: 11px; color: #a87a30; margin-top: 1px; }
-
     /* ── Toast ── */
     #toast {
       position: fixed; bottom: 28px; right: 28px;
@@ -783,15 +768,6 @@
   </div>
 </header>
 
-<!-- ── Edit-lock banner ── -->
-<div id="edit-lock-banner">
-  <span class="elb-icon">🔒</span>
-  <div class="elb-text">
-    <div><strong>Page is already being edited</strong> — please wait and try sometime later.</div>
-    <div class="elb-sub" id="elb-who"></div>
-  </div>
-</div>
-
 <!-- ── Upload strip ── -->
 <div class="upload-strip">
   <label class="upload-file-label">
@@ -1109,7 +1085,7 @@
         <td class="td-mono" style="color:var(--warn)">${esc(inc['Time Elapsed'])}</td>
         <td>
           <select class="state-select" id="state-sel-${inc.id}"
-                  onchange="signalEditing(); updateState(${inc.id}, this.value, this)">
+                  onchange="updateState(${inc.id}, this.value, this)">
             ${stateOpts}
           </select>
           <span class="state-flash" id="state-flash-${inc.id}"></span>
@@ -1117,8 +1093,7 @@
         <td class="td-actions">
           <div class="action-input-wrap">
             <textarea class="action-textarea" id="action-input-${inc.id}"
-                      placeholder="Describe the action taken…" rows="2"
-                      onfocus="signalEditing()" oninput="signalEditing()"></textarea>
+                      placeholder="Describe the action taken…" rows="2"></textarea>
             <div class="action-save-row">
               <button class="btn-save" id="btn-save-${inc.id}" onclick="saveAction(${inc.id})">💾 Save</button>
               <button class="btn-history" onclick="openSummaryModal(${inc.id}, '${esc(inc['Ticket'])}')">
@@ -1305,17 +1280,9 @@
     if (e.target === this) closeSummaryModal();
   });
 
-  // ── Realtime + Presence ───────────────────────────────────────────────────
-  let liveChannel = null;
-  let editIdleTimer = null;
-  let amEditing = false;
-
+  // ── Realtime ──────────────────────────────────────────────────────────────
   function subscribeRealtime() {
-    liveChannel = db.channel('incident-tracker-live', {
-      config: { presence: { key: getActiveUser() } }
-    });
-
-    liveChannel
+    db.channel('incident-tracker-live')
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'incidents' }, payload => {
         const updated = payload.new;
         const idx = allIncidents.findIndex(i => i.id === updated.id);
@@ -1347,56 +1314,10 @@
           if (a.updated_by !== getActiveUser()) incrementCountBadge(a.ticket_id);
         }
       })
-      .on('presence', { event: 'sync' }, () => {
-        const state = liveChannel.presenceState();
-        const editors = Object.entries(state)
-          .flatMap(([, presences]) => presences)
-          .filter(p => p.editing === true && p.user !== getActiveUser())
-          .map(p => p.user);
-        setEditLock(editors);
-      })
-      .subscribe(async status => {
+      .subscribe(status => {
         document.getElementById('liveBadge').className = 'live-badge ' + (status === 'SUBSCRIBED' ? 'online' : 'offline');
         document.getElementById('liveText').textContent = status === 'SUBSCRIBED' ? 'Live' : 'Offline';
       });
-  }
-
-  // Called whenever the user starts editing anything
-  function signalEditing() {
-    if (liveChannel) {
-      amEditing = true;
-      liveChannel.track({ user: getActiveUser(), editing: true });
-    }
-    clearTimeout(editIdleTimer);
-    // Auto-release lock after 30 s of no interaction
-    editIdleTimer = setTimeout(clearEditing, 30000);
-  }
-
-  function clearEditing() {
-    amEditing = false;
-    if (liveChannel) liveChannel.track({ user: getActiveUser(), editing: false });
-  }
-
-  // Release when tab is closed / navigated away
-  window.addEventListener('beforeunload', clearEditing);
-
-  // ── Show/hide the read-only banner ────────────────────────────────────────
-  function setEditLock(editors) {
-    const banner  = document.getElementById('edit-lock-banner');
-    const whoEl   = document.getElementById('elb-who');
-    const locked  = editors.length > 0;
-
-    banner.classList.toggle('visible', locked);
-    whoEl.textContent = locked
-      ? 'Currently being edited by: ' + editors.join(', ')
-      : '';
-
-    // Disable / re-enable all interactive elements in the main table and upload strip
-    document.querySelectorAll(
-      '.action-textarea, .btn-save, .state-select, .upload-file-label input, .btn-row-followup'
-    ).forEach(el => { el.disabled = locked; });
-    document.querySelector('.upload-file-label').style.pointerEvents = locked ? 'none' : '';
-    document.querySelector('.upload-file-label').style.opacity = locked ? '0.45' : '';
   }
 
   function updateLastRefresh() {
@@ -1692,7 +1613,6 @@
   }
 
   function handleIncFileSelect(e) {
-    signalEditing();
     const file = e.target.files[0];
     e.target.value = '';
     if (!file) return;
